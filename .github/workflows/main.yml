@@ -58,7 +58,7 @@ jobs:
           IFS=',' read -ra FRAMES <<< "${{ inputs.check_frames }}"
           for f in "${FRAMES[@]}"; do
             f_trim=$(echo "$f" | xargs)
-            npx remotion still src/index.ts DontLetAnyoneInsideShort "../../check_frames_out/frame_${f_trim}.png" --frame="$f_trim" --concurrency=1
+            npx remotion still src/index.ts TownShort "../../check_frames_out/frame_${f_trim}.png" --frame="$f_trim" --concurrency=1
           done
 
       - name: Render full MP4
@@ -66,7 +66,7 @@ jobs:
         working-directory: ${{ env.KIT_DIR }}
         run: |
           mkdir -p ../../out
-          npx remotion render src/index.ts DontLetAnyoneInsideShort "../../out/dont_let_anyone_inside_v27.mp4" --concurrency=1 --codec=h264
+          npx remotion render src/index.ts TownShort "../../out/dont_let_anyone_inside_v27.mp4" --concurrency=1 --codec=h264
 
       - name: Upload check frames artifact
         if: ${{ inputs.check_frames != '' }}
@@ -84,3 +84,5 @@ jobs:
           path: out/*.mp4
           if-no-files-found: warn
           
+
+    
