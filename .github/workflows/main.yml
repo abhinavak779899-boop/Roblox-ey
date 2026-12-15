@@ -23,8 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: work_kit/animated-shorts-kit-dont-let-anyone-inside-v27/package-lock.json
 
       - name: Locate and extract kit ZIP
         id: extract
@@ -72,4 +70,5 @@ jobs:
         with:
           name: remotion-render-v27
           path: ${{ steps.extract.outputs.kit_dir }}/out/*
+          
           
