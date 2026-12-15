@@ -1,16 +1,16 @@
-name: Render Dont Let Anyone Inside Short
+name: Render Animated Short (v27)
 
 on:
   workflow_dispatch:
     inputs:
-      check_frames:
-        description: 'Comma-separated frame numbers for preview check (leave empty for full MP4)'
+      kit_zip:
+        description: 'ZIP filename inside repo or work_kit'
         required: false
-        default: '150,300,850,1560,1850,2100,2480'
-      render_full_mp4:
-        description: 'Render full 1080p MP4 video (true/false)'
+        default: 'animated-shorts-kit-dont-let-anyone-inside-v27.zip'
+      mode:
+        description: 'check_frames or full_render'
         required: false
-        default: 'false'
+        default: 'check_frames'
 
 jobs:
   render:
@@ -23,66 +23,53 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: work_kit/animated-shorts-kit-dont-let-anyone-inside-v27/package-lock.json
 
-      - name: Install system dependencies for Chromium / Remotion
+      - name: Locate and extract kit ZIP
+        id: extract
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
-            libgbm1 libasound2t64 fonts-noto-core fonts-noto-cjk || \
-          sudo apt-get install -y --no-install-recommends \
-            libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
-            libgbm1 libasound2
+          set -e
+          ZIP_NAME="${{ inputs.kit_zip }}"
+          if [ ! -f "$ZIP_NAME" ] && [ -f "work_kit/$ZIP_NAME" ]; then
+            ZIP_NAME="work_kit/$ZIP_NAME"
+          fi
+          mkdir -p work_kit
+          unzip -o "$ZIP_NAME" -d work_kit
+          KIT_DIR=$(find work_kit -maxdepth 1 -type d -name "animated-shorts-kit-*" | head -n 1)
+          echo "kit_dir=$KIT_DIR" >> "$GITHUB_OUTPUT"
 
-      - name: Extract fresh kit archive (clean slate)
-        run: |
-          rm -rf work_kit out check_frames_out
-          ZIP_FILE="animated-shorts-kit-dont-let-anyone-inside-v27.zip"
-          test -f "$ZIP_FILE"
-          unzip -q "$ZIP_FILE" -d work_kit
-          KIT_DIR=$(find work_kit -maxdepth 2 -name "package.json" -printf '%h\n' | head -n 1)
-          echo "KIT_DIR=$KIT_DIR" >> $GITHUB_ENV
-          ls -la "$KIT_DIR"
-
-      - name: Install kit dependencies
-        working-directory: ${{ env.KIT_DIR }}
+      - name: Install dependencies
+        working-directory: ${{ steps.extract.outputs.kit_dir }}
         run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
-      - name: Render check frames
-        if: ${{ inputs.check_frames != '' }}
-        working-directory: ${{ env.KIT_DIR }}
+      - name: Render check frames (clamped to composition duration)
+        if: ${{ inputs.mode != 'full_render' }}
+        working-directory: ${{ steps.extract.outputs.kit_dir }}
         run: |
-          mkdir -p ../../check_frames_out
-          IFS=',' read -ra FRAMES <<< "${{ inputs.check_frames }}"
-          for f in "${FRAMES[@]}"; do
-            f_trim=$(echo "$f" | xargs)
-            npx remotion still src/index.ts TownShort "../../check_frames_out/frame_${f_trim}.png" --frame="$f_trim" --concurrency=1
+          set -e
+          mkdir -p out
+          DURATION=$(node -e "const fs=require('fs'); const s=fs.readFileSync('src/Root.tsx','utf8'); const m=s.match(/durationInFrames=\{(\d+)\}/); console.log(m ? Number(m[1]) : 1875);")
+          MAX_FRAME=$((DURATION - 1))
+          RAW_FRAMES="0 164 360 640 960 1100 1490 1640 1800 2100"
+          for f in $RAW_FRAMES; do
+            if [ "$f" -gt "$MAX_FRAME" ]; then
+              f="$MAX_FRAME"
+            fi
+            npx remotion still src/index.ts TownShort "out/check_${f}.png" --frame="$f"
           done
 
-      - name: Render full MP4
-        if: ${{ inputs.render_full_mp4 == 'true' }}
-        working-directory: ${{ env.KIT_DIR }}
+      - name: Render full 1080p MP4
+        if: ${{ inputs.mode == 'full_render' }}
+        working-directory: ${{ steps.extract.outputs.kit_dir }}
         run: |
-          mkdir -p ../../out
-          npx remotion render src/index.ts TownShort "../../out/dont_let_anyone_inside_v27.mp4" --concurrency=1 --codec=h264
+          set -e
+          mkdir -p out
+          npx remotion render src/index.ts TownShort out/video.mp4
 
-      - name: Upload check frames artifact
-        if: ${{ inputs.check_frames != '' }}
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: check-frames-v27
-          path: check_frames_out/*.png
-          if-no-files-found: warn
-
-      - name: Upload full MP4 artifact
-        if: ${{ inputs.render_full_mp4 == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: final-video-v27
-          path: out/*.mp4
-          if-no-files-found: warn
+          name: remotion-render-v27
+          path: ${{ steps.extract.outputs.kit_dir }}/out/*
           
-
-    
