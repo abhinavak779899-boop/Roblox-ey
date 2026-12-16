@@ -1,4 +1,4 @@
- name: Render Midnight Bus Short
+name: Render Midnight Bus Short
 
 on:
   workflow_dispatch:
