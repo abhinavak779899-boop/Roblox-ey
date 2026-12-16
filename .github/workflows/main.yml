@@ -1,16 +1,19 @@
-name: Render Midnight Bus Short (v49)
+ name: Render Midnight Bus Short
 
 on:
   workflow_dispatch:
     inputs:
       kit_zip:
-        description: 'Kit ZIP filename in repo root'
+        description: 'Any kit ZIP filename in repository root'
         required: true
-        default: 'animated-shorts-kit-dont-let-anyone-inside-v49.zip'
+        default: 'animated-shorts-kit-dont-let-anyone-inside-v50.zip'
       mode:
         description: 'check_frames or full_video'
         required: true
         default: 'check_frames'
+
+permissions:
+  contents: read
 
 jobs:
   render:
@@ -24,11 +27,41 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Extract kit ZIP
+      - name: Receive any ZIP file and extract into render_work
+        shell: bash
         run: |
+          set -euo pipefail
+          ZIP_NAME="${{ inputs.kit_zip }}"
+          if [ ! -f "$ZIP_NAME" ]; then
+            echo "Error: ZIP file '$ZIP_NAME' was not found in repository root."
+            ls -la
+            exit 1
+          fi
           rm -rf render_work
           mkdir -p render_work
-          unzip -o "${{ inputs.kit_zip }}" -d render_work
+          python3 - "$ZIP_NAME" render_work <<'PY'
+import os
+import sys
+import zipfile
+
+zip_path, dest_dir = sys.argv[1], sys.argv[2]
+dest_real = os.path.realpath(dest_dir)
+
+with zipfile.ZipFile(zip_path, "r") as zf:
+    bad = zf.testzip()
+    if bad is not None:
+        raise RuntimeError(f"Corrupt entry inside ZIP: {bad}")
+    for member in zf.infolist():
+        target = os.path.realpath(os.path.join(dest_real, member.filename))
+        if target != dest_real and not target.startswith(dest_real + os.sep):
+            raise RuntimeError(f"Unsafe path in ZIP entry: {member.filename}")
+    zf.extractall(dest_real)
+
+pkg_path = os.path.join(dest_real, "package.json")
+if not os.path.isfile(pkg_path):
+    raise RuntimeError("package.json not found at root of extracted ZIP")
+print("Received and extracted ZIP:", zip_path)
+PY
 
       - name: Install dependencies
         working-directory: render_work
@@ -37,7 +70,9 @@ jobs:
       - name: Render check frames across all beats (0 to 2405)
         if: inputs.mode == 'check_frames'
         working-directory: render_work
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p check_out
           FRAMES="0 164 310 420 580 720 850 990 1110 1235 1420 1640 1800 1950 2100 2220 2340"
           for F in $FRAMES; do
@@ -48,13 +83,15 @@ jobs:
         if: inputs.mode == 'check_frames'
         uses: actions/upload-artifact@v4
         with:
-          name: check-frames-v49
+          name: check-frames
           path: render_work/check_out/*.png
 
       - name: Render full 1080p MP4 video
         if: inputs.mode == 'full_video'
         working-directory: render_work
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p out
           npx remotion render src/index.ts TownShort out/video.mp4
 
@@ -62,7 +99,6 @@ jobs:
         if: inputs.mode == 'full_video'
         uses: actions/upload-artifact@v4
         with:
-          name: midnight-bus-video-v49
+          name: midnight-bus-video
           path: render_work/out/video.mp4
           
-    
