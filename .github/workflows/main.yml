@@ -1,100 +1,68 @@
-name: Render Midnight Bus Short (v30)
+name: Render Midnight Bus Short (v48)
 
 on:
   workflow_dispatch:
     inputs:
+      kit_zip:
+        description: 'Kit ZIP filename in repo root'
+        required: true
+        default: 'animated-shorts-kit-dont-let-anyone-inside-v48.zip'
       mode:
-        description: 'Render mode: check_frames (8 stills) or full_render (1080p MP4)'
+        description: 'check_frames or full_video'
         required: true
         default: 'check_frames'
-        type: choice
-        options:
-          - check_frames
-          - full_render
-      kit_zip:
-        description: 'Optional kit zip filename (auto-selects latest animated-shorts-kit-*.zip if blank)'
-        required: false
-        default: ''
-        type: string
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Unpack kit ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -n "${{ github.event.inputs.kit_zip }}" ] && [ -f "${{ github.event.inputs.kit_zip }}" ]; then
-            ZIP_FILE="${{ github.event.inputs.kit_zip }}"
-          else
-            ZIP_FILE=$(ls -t animated-shorts-kit-*.zip | head -n 1)
-          fi
-          echo "Using ZIP: $ZIP_FILE"
-          unzip -o "$ZIP_FILE" -d .
-          if [ ! -f package.json ]; then
-            PKG_DIR=$(find . -maxdepth 3 -name package.json -printf '%h\n' | head -n 1)
-            test -n "$PKG_DIR"
-            cp -rn "$PKG_DIR"/. .
-          fi
-          ls -la package.json src public/audio
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
-      - name: Cache npm dependencies
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
-
-      - name: Install system dependencies for headless Chromium & FFmpeg
+      - name: Extract kit ZIP
         run: |
-          sudo apt-get update
-          sudo apt-get install -y unzip ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || sudo apt-get install -y unzip ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
+          rm -rf render_work
+          mkdir -p render_work
+          unzip -o "${{ inputs.kit_zip }}" -d render_work
 
-      - name: Install npm dependencies
-        shell: bash
-        run: npm install --prefer-offline --no-audit --no-fund
+      - name: Install dependencies
+        working-directory: render_work
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
-      - name: Render Check Frames (8 key stills)
-        if: ${{ github.event.inputs.mode == 'check_frames' || github.event.inputs.mode == '' }}
-        shell: bash
+      - name: Render check frames across all beats (0 to 2405)
+        if: inputs.mode == 'check_frames'
+        working-directory: render_work
         run: |
-          set -euo pipefail
-          mkdir -p out/check_frames
-          for F in 0 164 360 640 1100 1235 1640 1800; do
-            npx remotion still src/index.ts TownShort "out/check_frames/check_${F}.png" \
-              --frame="$F" \
-              --scale=0.5 \
-              --gl=swangle \
-              --timeout=240000
+          mkdir -p check_out
+          FRAMES="0 164 310 420 580 720 850 990 1110 1235 1420 1640 1800 1950 2100 2220 2340"
+          for F in $FRAMES; do
+            npx remotion still src/index.ts TownShort "check_out/frame_${F}.png" --frame="$F" --props='{}'
           done
 
-      - name: Render Full 1080p Video
-        if: ${{ github.event.inputs.mode == 'full_render' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          npx remotion render src/index.ts TownShort out/midnight-bus-v30.mp4 \
-            --gl=swangle \
-            --concurrency=1 \
-            --timeout=240000
-
-      - name: Upload Rendered Artifacts
+      - name: Upload check frames artifact
+        if: inputs.mode == 'check_frames'
         uses: actions/upload-artifact@v4
         with:
-          name: rendered-output-${{ github.event.inputs.mode }}
-          path: out/
-          retention-days: 7
+          name: check-frames-v48
+          path: render_work/check_out/*.png
+
+      - name: Render full 1080p MP4 video
+        if: inputs.mode == 'full_video'
+        working-directory: render_work
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts TownShort out/video.mp4
+
+      - name: Upload full video artifact
+        if: inputs.mode == 'full_video'
+        uses: actions/upload-artifact@v4
+        with:
+          name: midnight-bus-video-v48
+          path: render_work/out/video.mp4
           
