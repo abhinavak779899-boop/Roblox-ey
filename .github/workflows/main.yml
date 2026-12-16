@@ -1,4 +1,4 @@
-name: Render Midnight Bus Short (v48)
+name: Render Midnight Bus Short (v49)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       kit_zip:
         description: 'Kit ZIP filename in repo root'
         required: true
-        default: 'animated-shorts-kit-dont-let-anyone-inside-v48.zip'
+        default: 'animated-shorts-kit-dont-let-anyone-inside-v49.zip'
       mode:
         description: 'check_frames or full_video'
         required: true
@@ -23,7 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Extract kit ZIP
         run: |
@@ -33,7 +32,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: render_work
-        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund
 
       - name: Render check frames across all beats (0 to 2405)
         if: inputs.mode == 'check_frames'
@@ -49,7 +48,7 @@ jobs:
         if: inputs.mode == 'check_frames'
         uses: actions/upload-artifact@v4
         with:
-          name: check-frames-v48
+          name: check-frames-v49
           path: render_work/check_out/*.png
 
       - name: Render full 1080p MP4 video
@@ -63,6 +62,7 @@ jobs:
         if: inputs.mode == 'full_video'
         uses: actions/upload-artifact@v4
         with:
-          name: midnight-bus-video-v48
+          name: midnight-bus-video-v49
           path: render_work/out/video.mp4
           
+    
