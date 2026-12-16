@@ -33,35 +33,15 @@ jobs:
           set -euo pipefail
           ZIP_NAME="${{ inputs.kit_zip }}"
           if [ ! -f "$ZIP_NAME" ]; then
-            echo "Error: ZIP file '$ZIP_NAME' was not found in repository root."
+            echo "Error: ZIP file '$ZIP_NAME' not found in repository root."
             ls -la
             exit 1
           fi
           rm -rf render_work
           mkdir -p render_work
-          python3 - "$ZIP_NAME" render_work <<'PY'
-import os
-import sys
-import zipfile
-
-zip_path, dest_dir = sys.argv[1], sys.argv[2]
-dest_real = os.path.realpath(dest_dir)
-
-with zipfile.ZipFile(zip_path, "r") as zf:
-    bad = zf.testzip()
-    if bad is not None:
-        raise RuntimeError(f"Corrupt entry inside ZIP: {bad}")
-    for member in zf.infolist():
-        target = os.path.realpath(os.path.join(dest_real, member.filename))
-        if target != dest_real and not target.startswith(dest_real + os.sep):
-            raise RuntimeError(f"Unsafe path in ZIP entry: {member.filename}")
-    zf.extractall(dest_real)
-
-pkg_path = os.path.join(dest_real, "package.json")
-if not os.path.isfile(pkg_path):
-    raise RuntimeError("package.json not found at root of extracted ZIP")
-print("Received and extracted ZIP:", zip_path)
-PY
+          unzip -o "$ZIP_NAME" -d render_work
+          test -f render_work/package.json
+          echo "Received and extracted ZIP: $ZIP_NAME"
 
       - name: Install dependencies
         working-directory: render_work
