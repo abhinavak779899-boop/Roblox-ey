@@ -1,20 +1,27 @@
-name: Render Animated Short (v27)
+name: Render Midnight Bus Short (v30)
 
 on:
   workflow_dispatch:
     inputs:
-      kit_zip:
-        description: 'ZIP filename inside repo or work_kit'
-        required: false
-        default: 'animated-shorts-kit-dont-let-anyone-inside-v27.zip'
       mode:
-        description: 'check_frames or full_render'
-        required: false
+        description: 'Render mode: check_frames (8 stills) or full_render (1080p MP4)'
+        required: true
         default: 'check_frames'
+        type: choice
+        options:
+          - check_frames
+          - full_render
+      kit_zip:
+        description: 'Optional kit zip filename (auto-selects latest animated-shorts-kit-*.zip if blank)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   render:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,51 +31,62 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Locate and extract kit ZIP
-        id: extract
+      - name: Install system dependencies for headless Chromium & FFmpeg
         run: |
-          set -e
-          ZIP_NAME="${{ inputs.kit_zip }}"
-          if [ ! -f "$ZIP_NAME" ] && [ -f "work_kit/$ZIP_NAME" ]; then
-            ZIP_NAME="work_kit/$ZIP_NAME"
+          sudo apt-get update
+          sudo apt-get install -y unzip ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || sudo apt-get install -y unzip ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
+
+      - name: Unpack kit ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${{ github.event.inputs.kit_zip }}" ] && [ -f "${{ github.event.inputs.kit_zip }}" ]; then
+            ZIP_FILE="${{ github.event.inputs.kit_zip }}"
+          else
+            ZIP_FILE=$(ls -t animated-shorts-kit-*.zip | head -n 1)
           fi
-          mkdir -p work_kit
-          unzip -o "$ZIP_NAME" -d work_kit
-          KIT_DIR=$(find work_kit -maxdepth 1 -type d -name "animated-shorts-kit-*" | head -n 1)
-          echo "kit_dir=$KIT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Using ZIP: $ZIP_FILE"
+          unzip -o "$ZIP_FILE" -d .
+          if [ ! -f package.json ]; then
+            PKG_DIR=$(find . -maxdepth 3 -name package.json -printf '%h\n' | head -n 1)
+            test -n "$PKG_DIR"
+            cp -rn "$PKG_DIR"/. .
+          fi
+          ls -la package.json src public/audio
 
-      - name: Install dependencies
-        working-directory: ${{ steps.extract.outputs.kit_dir }}
-        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - name: Install npm dependencies
+        shell: bash
+        run: npm install --no-audit --no-fund
 
-      - name: Render check frames (clamped to composition duration)
-        if: ${{ inputs.mode != 'full_render' }}
-        working-directory: ${{ steps.extract.outputs.kit_dir }}
+      - name: Render Check Frames (8 key stills)
+        if: ${{ github.event.inputs.mode == 'check_frames' || github.event.inputs.mode == '' }}
+        shell: bash
         run: |
-          set -e
-          mkdir -p out
-          DURATION=$(node -e "const fs=require('fs'); const s=fs.readFileSync('src/Root.tsx','utf8'); const m=s.match(/durationInFrames=\{(\d+)\}/); console.log(m ? Number(m[1]) : 1875);")
-          MAX_FRAME=$((DURATION - 1))
-          RAW_FRAMES="0 164 360 640 960 1100 1490 1640 1800 2100"
-          for f in $RAW_FRAMES; do
-            if [ "$f" -gt "$MAX_FRAME" ]; then
-              f="$MAX_FRAME"
-            fi
-            npx remotion still src/index.ts TownShort "out/check_${f}.png" --frame="$f"
+          set -euo pipefail
+          mkdir -p out/check_frames
+          for F in 0 164 360 640 1100 1235 1640 1800; do
+            npx remotion still src/index.ts TownShort "out/check_frames/check_${F}.png" \
+              --frame="$F" \
+              --scale=0.5 \
+              --gl=swangle \
+              --timeout=240000
           done
 
-      - name: Render full 1080p MP4
-        if: ${{ inputs.mode == 'full_render' }}
-        working-directory: ${{ steps.extract.outputs.kit_dir }}
+      - name: Render Full 1080p Video
+        if: ${{ github.event.inputs.mode == 'full_render' }}
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p out
-          npx remotion render src/index.ts TownShort out/video.mp4
+          npx remotion render src/index.ts TownShort out/midnight-bus-v30.mp4 \
+            --gl=swangle \
+            --concurrency=1 \
+            --timeout=240000
 
-      - name: Upload artifacts
+      - name: Upload Rendered Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: remotion-render-v27
-          path: ${{ steps.extract.outputs.kit_dir }}/out/*
-          
+          name: rendered-output-${{ github.event.inputs.mode }}
+          path: out/
+          retention-days: 7
           
