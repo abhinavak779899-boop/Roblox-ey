@@ -1,136 +1,71 @@
-name: Render TimeFreeze Roblox Short
+name: Render Blocky Studio Episode
 
 on:
   workflow_dispatch:
     inputs:
+      project:
+        description: "Project folder name inside projects/"
+        required: true
+        default: "my-episode"
       mode:
-        description: "Render mode"
+        description: "storyboard or full"
         required: true
         default: "storyboard"
-        type: choice
-        options:
-          - storyboard
-          - preview
-          - full
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-
     steps:
-      - name: Checkout repo
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Unzip latest project package (if uploaded as ZIP)
-        run: |
-          ZIP_FILE=$(ls -t timefreeze*.zip blocky-studio*.zip animated-shorts-kit*.zip 2>/dev/null | head -n 1 || true)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting $ZIP_FILE..."
-            unzip -oq "$ZIP_FILE" -d .
-          else
-            echo "No ZIP archive found; using files directly in repository."
-          fi
-
-      - name: Prepare voiceover audio in public/
-        run: |
-          mkdir -p public
-          if [ -f "projects/timefreeze/audio/narration.mp3" ]; then
-            cp -f "projects/timefreeze/audio/narration.mp3" "public/narration.mp3"
-          fi
-
-      - name: Setup Node.js 20
+      - name: Setup Node & Python
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install system deps & Telugu fonts
+      - name: Install dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-lohit-telu fonts-noto-core fontconfig libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
-          sudo apt-get install -y -qq ffmpeg fonts-lohit-telu fonts-noto-core fontconfig libasound2
-          fc-cache -fv >/dev/null 2>&1 || true
-          npm install --no-audit --no-fund
-          python3 -m pip install --quiet pillow
+          npm ci --prefer-offline --no-audit || npm install --no-audit --no-fund
+          python3 -m pip install --upgrade pip
+          python3 -m pip install numpy pillow imageio-ffmpeg
 
-      - name: Render Storyboard Frames & Contact Sheet
-        if: ${{ inputs.mode == 'storyboard' }}
+      - name: Generate storyboard manifest
         run: |
-          mkdir -p out/board
-          python3 - <<'PY'
-          import json, subprocess, os
-          from PIL import Image, ImageDraw
+          npx tsx scripts/storyboard.ts "projects/${{ inputs.project }}"
 
-          with open("projects/timefreeze/story.json", encoding="utf-8") as f:
-              story = json.load(f)
-
-          fps = story.get("fps", 30)
-          shots = story["shots"]
-          rendered = []
-
-          for s in shots:
-              mid_sec = (s["startSec"] + s["endSec"]) / 2.0
-              frame = int(round(mid_sec * fps))
-              out_path = f"out/board/shot_{s['id']:02d}.jpg"
-              print(f"Rendering shot {s['id']} at {mid_sec:.1f}s (frame {frame})...")
-              subprocess.run([
-                  "npx", "remotion", "still", "src/index.ts", "Final", out_path,
-                  f"--frame={frame}", "--scale=0.5", "--image-format=jpeg",
-                  "--gl=swangle", "--timeout=120000"
-              ], check=True)
-              rendered.append((s, mid_sec, out_path))
-
-          # Stitch into a 4-column storyboard contact sheet
-          cols = 4
-          rows = (len(rendered) + cols - 1) // cols
-          tw, th = 270, 480
-          pad = 16
-          label_h = 34
-          sheet = Image.new("RGB", (cols * (tw + pad) + pad, rows * (th + label_h + pad) + pad), (15, 23, 42))
-          draw = ImageDraw.Draw(sheet)
-
-          for idx, (s, mid_sec, path) in enumerate(rendered):
-              r, c = divmod(idx, cols)
-              x = pad + c * (tw + pad)
-              y = pad + r * (th + label_h + pad)
-              img = Image.open(path).convert("RGB").resize((tw, th))
-              sheet.paste(img, (x, y))
-              draw.text((x + 6, y + th + 8), f"S{s['id']:02d}  {s['startSec']:.0f}-{s['endSec']:.0f}s  ({s['env']})", fill=(248, 250, 252))
-
-          sheet.save("out/timefreeze_storyboard.jpg", quality=90)
-          print("Saved out/timefreeze_storyboard.jpg")
-          PY
-
-      - name: Render 540p Preview
-        if: ${{ inputs.mode == 'preview' }}
+      - name: Build & render storyboard frames
+        if: inputs.mode == 'storyboard'
         run: |
-          mkdir -p out
-          npx remotion render src/index.ts Final out/timefreeze_preview_540p.mp4 --scale=0.5 --gl=swangle --concurrency=2 --timeout=120000
+          npm run build
+          mkdir -p "out/${{ inputs.project }}_board"
+          npx remotion still src/index.ts CastSheet "out/${{ inputs.project }}_board/cast_sheet.png" --props="projects/${{ inputs.project }}/storyboard.json"
+          npx remotion render src/index.ts Final "out/${{ inputs.project }}_board/frame_%04d.jpeg" --image-format=jpeg --every=15 --scale=0.5 --props="projects/${{ inputs.project }}/storyboard.json"
+          python3 scripts/board_sheet.py "projects/${{ inputs.project }}" "out/${{ inputs.project }}_board" "out/${{ inputs.project }}_storyboard.jpg"
 
-      - name: Render Full 1080p MP4
-        if: ${{ inputs.mode == 'full' }}
+      - name: Mix audio & render full 1080x1920 video
+        if: inputs.mode == 'full'
         run: |
-          mkdir -p out
-          npx remotion render src/index.ts Final out/timefreeze_1080p.mp4 --gl=swangle --concurrency=2 --timeout=120000
+          npm run build
+          mkdir -p public out
+          python3 scripts/mix_audio.py \
+            "projects/${{ inputs.project }}/audio/narration.mp3" \
+            "projects/${{ inputs.project }}/words.json" \
+            "public/mixed.wav" \
+            --sounds "projects/${{ inputs.project }}/sounds.json"
+          npx remotion render src/index.ts Final "out/${{ inputs.project }}_1080p.mp4" --props="projects/${{ inputs.project }}/storyboard.json"
 
-      - name: Upload Storyboard Artifact
-        if: ${{ inputs.mode == 'storyboard' }}
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: timefreeze-storyboard
+          name: ${{ inputs.project }}-${{ inputs.mode }}
           path: |
-            out/timefreeze_storyboard.jpg
-            out/board/*.jpg
+            projects/${{ inputs.project }}/storyboard.json
+            out/${{ inputs.project }}_storyboard.jpg
+            out/${{ inputs.project }}_board/**
+            out/${{ inputs.project }}_1080p.mp4
+            
 
-      - name: Upload Video Artifact
-        if: ${{ inputs.mode != 'storyboard' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: timefreeze-video
-          path: out/*.mp4
-          
