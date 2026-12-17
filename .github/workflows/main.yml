@@ -6,7 +6,7 @@ on:
       project:
         description: "Project folder name inside projects/"
         required: true
-        default: "my-episode"
+        default: "unique-story"
       mode:
         description: "storyboard or full"
         required: true
@@ -30,15 +30,10 @@ jobs:
       - name: Install dependencies
         run: |
           if [ ! -f package.json ]; then
-            PKG_DIR=$(dirname "$(find . -maxdepth 3 -name package.json | head -n 1)")
-            if [ -n "$PKG_DIR" ] && [ "$PKG_DIR" != "." ]; then
-              echo "Moving files from $PKG_DIR to repo root..."
-              shopt -s dotglob nullglob
-              mv "$PKG_DIR"/* .
-              rmdir "$PKG_DIR" 2>/dev/null || true
-            fi
+            echo "package.json not found in repo root. Make sure repository files are extracted/committed directly at repo root (no zip extraction step is used)."
+            ls -la
+            exit 1
           fi
-          ls -la package.json
           npm ci --prefer-offline --no-audit || npm install --no-audit --no-fund
           python3 -m pip install --upgrade pip
           python3 -m pip install numpy pillow imageio-ffmpeg
