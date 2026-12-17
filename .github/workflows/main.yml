@@ -30,7 +30,29 @@ jobs:
       - name: Install dependencies
         run: |
           if [ ! -f package.json ]; then
-            echo "package.json not found in repo root. Make sure repository files are extracted/committed directly at repo root (no zip extraction step is used)."
+            python3 - <<'PY'
+          import glob, zipfile
+          zips = sorted(glob.glob("blocky-studio*.zip")) + sorted(glob.glob("*.zip"))
+          for zpath in zips:
+              try:
+                  with zipfile.ZipFile(zpath, "r") as zf:
+                      zf.extractall(".")
+                  print("Extracted zip:", zpath)
+                  break
+              except Exception as e:
+                  print("Skip zip:", zpath, e)
+          PY
+          fi
+          if [ ! -f package.json ]; then
+            PKG_DIR=$(dirname "$(find . -maxdepth 4 -name package.json 2>/dev/null | head -n 1)")
+            if [ -n "$PKG_DIR" ] && [ "$PKG_DIR" != "." ]; then
+              shopt -s dotglob nullglob
+              mv "$PKG_DIR"/* .
+              rmdir "$PKG_DIR" 2>/dev/null || true
+            fi
+          fi
+          if [ ! -f package.json ]; then
+            echo "package.json still missing after zip extract:"
             ls -la
             exit 1
           fi
