@@ -6,9 +6,10 @@ on:
       mode:
         description: "Render mode"
         required: true
-        default: "preview"
+        default: "storyboard"
         type: choice
         options:
+          - storyboard
           - preview
           - full
 
@@ -31,10 +32,22 @@ jobs:
             echo "No ZIP archive found; using files directly in repository."
           fi
 
+      - name: Prepare voiceover audio in public/
+        run: |
+          mkdir -p public
+          if [ -f "projects/timefreeze/audio/narration.mp3" ]; then
+            cp -f "projects/timefreeze/audio/narration.mp3" "public/narration.mp3"
+          fi
+
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Install system deps & Telugu fonts
         run: |
@@ -43,6 +56,55 @@ jobs:
           sudo apt-get install -y -qq ffmpeg fonts-lohit-telu fonts-noto-core fontconfig libasound2
           fc-cache -fv >/dev/null 2>&1 || true
           npm install --no-audit --no-fund
+          python3 -m pip install --quiet pillow
+
+      - name: Render Storyboard Frames & Contact Sheet
+        if: ${{ inputs.mode == 'storyboard' }}
+        run: |
+          mkdir -p out/board
+          python3 - <<'PY'
+          import json, subprocess, os
+          from PIL import Image, ImageDraw
+
+          with open("projects/timefreeze/story.json", encoding="utf-8") as f:
+              story = json.load(f)
+
+          fps = story.get("fps", 30)
+          shots = story["shots"]
+          rendered = []
+
+          for s in shots:
+              mid_sec = (s["startSec"] + s["endSec"]) / 2.0
+              frame = int(round(mid_sec * fps))
+              out_path = f"out/board/shot_{s['id']:02d}.jpg"
+              print(f"Rendering shot {s['id']} at {mid_sec:.1f}s (frame {frame})...")
+              subprocess.run([
+                  "npx", "remotion", "still", "src/index.ts", "Final", out_path,
+                  f"--frame={frame}", "--scale=0.5", "--image-format=jpeg",
+                  "--gl=swangle", "--timeout=120000"
+              ], check=True)
+              rendered.append((s, mid_sec, out_path))
+
+          # Stitch into a 4-column storyboard contact sheet
+          cols = 4
+          rows = (len(rendered) + cols - 1) // cols
+          tw, th = 270, 480
+          pad = 16
+          label_h = 34
+          sheet = Image.new("RGB", (cols * (tw + pad) + pad, rows * (th + label_h + pad) + pad), (15, 23, 42))
+          draw = ImageDraw.Draw(sheet)
+
+          for idx, (s, mid_sec, path) in enumerate(rendered):
+              r, c = divmod(idx, cols)
+              x = pad + c * (tw + pad)
+              y = pad + r * (th + label_h + pad)
+              img = Image.open(path).convert("RGB").resize((tw, th))
+              sheet.paste(img, (x, y))
+              draw.text((x + 6, y + th + 8), f"S{s['id']:02d}  {s['startSec']:.0f}-{s['endSec']:.0f}s  ({s['env']})", fill=(248, 250, 252))
+
+          sheet.save("out/timefreeze_storyboard.jpg", quality=90)
+          print("Saved out/timefreeze_storyboard.jpg")
+          PY
 
       - name: Render 540p Preview
         if: ${{ inputs.mode == 'preview' }}
@@ -56,8 +118,19 @@ jobs:
           mkdir -p out
           npx remotion render src/index.ts Final out/timefreeze_1080p.mp4 --gl=swangle --concurrency=2 --timeout=120000
 
+      - name: Upload Storyboard Artifact
+        if: ${{ inputs.mode == 'storyboard' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: timefreeze-storyboard
+          path: |
+            out/timefreeze_storyboard.jpg
+            out/board/*.jpg
+
       - name: Upload Video Artifact
+        if: ${{ inputs.mode != 'storyboard' }}
         uses: actions/upload-artifact@v4
         with:
           name: timefreeze-video
           path: out/*.mp4
+          
