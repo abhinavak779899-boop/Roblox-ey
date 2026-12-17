@@ -52,38 +52,39 @@ jobs:
             fi
           fi
           if [ ! -f package.json ]; then
-            echo "package.json still missing after zip extract:"
+            echo "package.json still missing:"
             ls -la
             exit 1
           fi
-          npm ci --prefer-offline --no-audit || npm install --no-audit --no-fund
+          rm -rf node_modules package-lock.json
+          npm install --no-audit --no-fund
           python3 -m pip install --upgrade pip
           python3 -m pip install numpy pillow imageio-ffmpeg
 
       - name: Generate storyboard manifest
         run: |
-          npx tsx scripts/storyboard.ts "projects/${{ inputs.project }}"
+          ./node_modules/.bin/tsx scripts/storyboard.ts "projects/${{ inputs.project }}" || npx --yes tsx@4.19.2 scripts/storyboard.ts "projects/${{ inputs.project }}"
 
       - name: Build & render storyboard frames
         if: inputs.mode == 'storyboard'
         run: |
-          npm run build
+          node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
           mkdir -p "out/${{ inputs.project }}_board"
-          npx remotion still src/index.ts CastSheet "out/${{ inputs.project }}_board/cast_sheet.png" --props="projects/${{ inputs.project }}/storyboard.json"
-          npx remotion render src/index.ts Final "out/${{ inputs.project }}_board/frame_%04d.jpeg" --image-format=jpeg --every=15 --scale=0.5 --props="projects/${{ inputs.project }}/storyboard.json"
+          ./node_modules/.bin/remotion still src/index.tsx CastSheet "out/${{ inputs.project }}_board/cast_sheet.png" --props="projects/${{ inputs.project }}/storyboard.json"
+          ./node_modules/.bin/remotion render src/index.tsx Final "out/${{ inputs.project }}_board/frame_%04d.jpeg" --image-format=jpeg --every=15 --scale=0.5 --props="projects/${{ inputs.project }}/storyboard.json"
           python3 scripts/board_sheet.py "projects/${{ inputs.project }}" "out/${{ inputs.project }}_board" "out/${{ inputs.project }}_storyboard.jpg"
 
       - name: Mix audio & render full 1080x1920 video
         if: inputs.mode == 'full'
         run: |
-          npm run build
+          node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
           mkdir -p public out
           python3 scripts/mix_audio.py \
             "projects/${{ inputs.project }}/audio/narration.mp3" \
             "projects/${{ inputs.project }}/words.json" \
             "public/mixed.wav" \
             --sounds "projects/${{ inputs.project }}/sounds.json"
-          npx remotion render src/index.ts Final "out/${{ inputs.project }}_1080p.mp4" --props="projects/${{ inputs.project }}/storyboard.json"
+          ./node_modules/.bin/remotion render src/index.tsx Final "out/${{ inputs.project }}_1080p.mp4" --props="projects/${{ inputs.project }}/storyboard.json"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
