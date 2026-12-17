@@ -1,84 +1,63 @@
-name: Render Midnight Bus Short
+name: Render TimeFreeze Roblox Short
 
 on:
   workflow_dispatch:
     inputs:
-      kit_zip:
-        description: 'Any kit ZIP filename in repository root'
-        required: true
-        default: 'animated-shorts-kit-dont-let-anyone-inside-v50.zip'
       mode:
-        description: 'check_frames or full_video'
+        description: "Render mode"
         required: true
-        default: 'check_frames'
-
-permissions:
-  contents: read
+        default: "preview"
+        type: choice
+        options:
+          - preview
+          - full
 
 jobs:
   render:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+
     steps:
-      - name: Checkout repository
+      - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Unzip latest project package (if uploaded as ZIP)
+        run: |
+          ZIP_FILE=$(ls -t timefreeze*.zip blocky-studio*.zip animated-shorts-kit*.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Extracting $ZIP_FILE..."
+            unzip -oq "$ZIP_FILE" -d .
+          else
+            echo "No ZIP archive found; using files directly in repository."
+          fi
+
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
 
-      - name: Receive any ZIP file and extract into render_work
-        shell: bash
+      - name: Install system deps & Telugu fonts
         run: |
-          set -euo pipefail
-          ZIP_NAME="${{ inputs.kit_zip }}"
-          if [ ! -f "$ZIP_NAME" ]; then
-            echo "Error: ZIP file '$ZIP_NAME' not found in repository root."
-            ls -la
-            exit 1
-          fi
-          rm -rf render_work
-          mkdir -p render_work
-          unzip -o "$ZIP_NAME" -d render_work
-          test -f render_work/package.json
-          echo "Received and extracted ZIP: $ZIP_NAME"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-lohit-telu fonts-noto-core fontconfig libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
+          sudo apt-get install -y -qq ffmpeg fonts-lohit-telu fonts-noto-core fontconfig libasound2
+          fc-cache -fv >/dev/null 2>&1 || true
+          npm install --no-audit --no-fund
 
-      - name: Install dependencies
-        working-directory: render_work
-        run: npm install --no-audit --no-fund
-
-      - name: Render check frames across all beats (0 to 2405)
-        if: inputs.mode == 'check_frames'
-        working-directory: render_work
-        shell: bash
+      - name: Render 540p Preview
+        if: ${{ inputs.mode == 'preview' }}
         run: |
-          set -euo pipefail
-          mkdir -p check_out
-          FRAMES="0 164 310 420 580 720 850 990 1110 1235 1420 1640 1800 1950 2100 2220 2340"
-          for F in $FRAMES; do
-            npx remotion still src/index.ts TownShort "check_out/frame_${F}.png" --frame="$F" --props='{}'
-          done
-
-      - name: Upload check frames artifact
-        if: inputs.mode == 'check_frames'
-        uses: actions/upload-artifact@v4
-        with:
-          name: check-frames
-          path: render_work/check_out/*.png
-
-      - name: Render full 1080p MP4 video
-        if: inputs.mode == 'full_video'
-        working-directory: render_work
-        shell: bash
-        run: |
-          set -euo pipefail
           mkdir -p out
-          npx remotion render src/index.ts TownShort out/video.mp4
+          npx remotion render src/index.ts Final out/timefreeze_preview_540p.mp4 --scale=0.5 --gl=swangle --concurrency=2 --timeout=120000
 
-      - name: Upload full video artifact
-        if: inputs.mode == 'full_video'
+      - name: Render Full 1080p MP4
+        if: ${{ inputs.mode == 'full' }}
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts Final out/timefreeze_1080p.mp4 --gl=swangle --concurrency=2 --timeout=120000
+
+      - name: Upload Video Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: midnight-bus-video
-          path: render_work/out/video.mp4
-          
+          name: timefreeze-video
+          path: out/*.mp4
